@@ -1,0 +1,7 @@
+order_id,order_date,customer_id,customer_name,product_id,product_name,category,region,amount
+1001,2025-01-05,201,Acme Co,301,Widget A,Hardware,West,250.00
+1002,2025-01-20,202,Globex Inc,302,Widget B,Hardware,East,125.50
+1003,2025-02-10,201,Acme Co,303,Gadget C,Electronics,West,499.99
+1004,2025-02-18,203,Initech,304,Widget A,Hardware,North,75.00
+1005,2025-03-03,204,Initrode,305,Gadget D,Electronics,South,325.25
+1006,2025-03-15,202,Globex Inc,306,Accessory X,Accessories,East,40.00
