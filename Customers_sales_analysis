@@ -1,0 +1,200 @@
+"""
+customer_sales_analysis.py
+
+A compact toolkit for:
+- loading and cleaning sales & customer data
+- extracting date parts
+- filtering with complex AND/OR logic 
+- grouping sales by month and computing monthly totals
+- merging customer info into sales
+- creating pivot tables and simple charts
+- identifying top customers
+
+Usage example (from shell):
+    python customer_sales_analysis.py --sales data/sales_sample.csv --customers data/customers_sample.csv
+
+Dependencies:
+    pandas, numpy, matplotlib, seaborn, plotly (plotly optional)
+"""
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# Optional: interactive charts
+try:
+    import plotly.express as px
+    _HAS_PLOTLY = True
+except Exception:
+    _HAS_PLOTLY = False
+
+sns.set(style="whitegrid")
+
+
+def load_data(sales_path, customers_path=None, parse_dates=None):
+    """Load CSVs into DataFrames. parse_dates should include the date column name(s)."""
+    sales = pd.read_csv(sales_path, parse_dates=parse_dates)
+    customers = None
+    if customers_path:
+        customers = pd.read_csv(customers_path)
+    return sales, customers
+
+
+def clean_text_columns(df, cols, lower=True, strip=True, remove_punct=True):
+    """Clean text columns in-place and return df.
+    - lower: lowercases text
+    - strip: trim whitespace
+    - remove_punct: replace punctuation with space
+    """
+    import re
+
+    punct_re = re.compile(r"[^\w\s]", re.UNICODE)
+    for c in cols:
+        if c not in df.columns:
+            continue
+        s = df[c].astype(str).fillna("")
+        if lower:
+            s = s.str.lower()
+        if remove_punct:
+            s = s.str.replace(punct_re, " ", regex=True)
+        if strip:
+            s = s.str.strip()
+            # normalize inner whitespace
+            s = s.str.replace(r"\s+", " ", regex=True)
+        df[c] = s
+    return df
+
+
+def extract_date_parts(df, date_col):
+    """Add columns: year, month, day, year_month (YYYY-MM), week, weekday_name."""
+    if date_col not in df.columns:
+        raise KeyError(f"{date_col} not found in DataFrame")
+    dt = pd.to_datetime(df[date_col])
+    df[date_col] = dt
+    df["year"] = dt.dt.year
+    df["month"] = dt.dt.month
+    df["day"] = dt.dt.day
+    df["year_month"] = dt.dt.to_period("M").astype(str)  # "2025-01"
+    df["week"] = dt.dt.isocalendar().week
+    df["weekday"] = dt.dt.day_name()
+    return df
+
+
+def group_sales_by_month(df, date_col="order_date", value_col="amount", agg="sum"):
+    """Return a DataFrame with monthly totals. Uses year_month created by extract_date_parts."""
+    if "year_month" not in df.columns:
+        df = extract_date_parts(df, date_col)
+    agg_df = df.groupby("year_month", as_index=True)[value_col].agg(agg).reset_index()
+    # ensure chronological order
+    agg_df["year_month_sort"] = pd.to_datetime(agg_df["year_month"], format="%Y-%m")
+    agg_df = agg_df.sort_values("year_month_sort").drop(columns="year_month_sort")
+    return agg_df
+
+
+def filter_sales(df, filter_expr=None, mask=None):
+    """Filter using:
+    - filter_expr: string for df.query(), supports 'and'/'or' or '&'/'|'
+    - mask: boolean Series for more complex boolean indexing
+    Returns filtered df copy.
+    """
+    if mask is not None:
+        return df.loc[mask].copy()
+    if filter_expr:
+        # use query for readable AND/OR expressions
+        return df.query(filter_expr).copy()
+    return df.copy()
+
+
+def merge_customers(sales_df, customers_df, on="customer_id", how="left", suffixes=("_sale", "_cust")):
+    """Merge customer info into sales."""
+    return pd.merge(sales_df, customers_df, on=on, how=how, suffixes=suffixes)
+
+
+def create_pivot_table(df, index, columns, values="amount", aggfunc="sum", margins=True):
+    """Return a pivot table (DataFrame)."""
+    pivot = pd.pivot_table(df, values=values, index=index, columns=columns, aggfunc=aggfunc, margins=margins, fill_value=0)
+    return pivot
+
+
+def top_customers(df, customer_col="customer_name", value_col="amount", n=10):
+    """Return top-n customers by total spend."""
+    top = df.groupby(customer_col, as_index=False)[value_col].sum().sort_values(value_col, ascending=False).head(n)
+    return top
+
+
+def plot_monthly_totals(monthly_df, year_month_col="year_month", amount_col="amount", kind="line", title="Monthly Sales"):
+    """Simple matplotlib/seaborn plot of monthly totals."""
+    plt.figure(figsize=(10, 5))
+    x = pd.to_datetime(monthly_df[year_month_col], format="%Y-%m")
+    if kind == "bar":
+        sns.barplot(x=x.dt.to_period("M").astype(str), y=monthly_df[amount_col], color="C0")
+        plt.xticks(rotation=45)
+    else:
+        plt.plot(x, monthly_df[amount_col], marker="o")
+        plt.xticks(rotation=45)
+    plt.title(title)
+    plt.xlabel("Month")
+    plt.ylabel("Total Sales")
+    plt.tight_layout()
+    plt.show()
+
+
+def example_pipeline(sales_path, customers_path=None):
+    """Run an example pipeline showing the major steps."""
+    sales, customers = load_data(sales_path, customers_path, parse_dates=["order_date"])
+    print("Loaded sales:", sales.shape, "customers:", None if customers is None else customers.shape)
+
+    # Clean textual fields
+    text_cols = [c for c in ["product_name", "region", "customer_name"] if c in sales.columns]
+    sales = clean_text_columns(sales, text_cols)
+
+    # Extract date parts
+    sales = extract_date_parts(sales, "order_date")
+
+    # Merge customers if provided
+    if customers is not None:
+        customers = clean_text_columns(customers, ["customer_name", "city", "state"])
+        sales = merge_customers(sales, customers, on="customer_id", how="left")
+
+    # Compute monthly totals
+    monthly = group_sales_by_month(sales, date_col="order_date", value_col="amount")
+    print("\nMonthly totals:\n", monthly)
+
+    # Create pivot (example: month x category)
+    if "category" in sales.columns:
+        pivot = create_pivot_table(sales, index="year_month", columns="category", values="amount", aggfunc="sum")
+        print("\nPivot table (year_month x category):\n", pivot)
+
+    # Top customers
+    cust_col = "customer_name" if "customer_name" in sales.columns else "customer_id"
+    top = top_customers(sales, customer_col=cust_col, value_col="amount", n=10)
+    print("\nTop customers:\n", top)
+
+    # Show a plot
+    try:
+        plot_monthly_totals(monthly)
+    except Exception as e:
+        print("Plotting failed:", e)
+
+    return {
+        "sales": sales,
+        "monthly": monthly,
+        "pivot": pivot if "pivot" in locals() else None,
+        "top_customers": top,
+    }
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description="Customer Sales Analysis")
+    p.add_argument("--sales", required=True, help="Path to sales CSV")
+    p.add_argument("--customers", required=False, help="Path to customers CSV")
+    return p.parse_args()
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    example_pipeline(args.sales, args.customers)
